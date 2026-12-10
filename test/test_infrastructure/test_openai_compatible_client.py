@@ -342,6 +342,89 @@ class TestOpenAICompatibleClient(unittest.IsolatedAsyncioTestCase):
             client.generate_text("sensitive prompt")
         self.assertIn("안전 차단", str(ctx.exception))
 
+    def test_is_local_endpoint_detection(self):
+        """루프백 호스트만 로컬 엔드포인트로 판정하고 원격·사설 IP·유사 도메인은 제외한다."""
+        local_urls = [
+            "http://127.0.0.1:8080/v1",
+            "http://localhost:8080/v1/chat/completions",
+            "http://LOCALHOST:1234/v1",
+            "http://api.localhost:8080/v1",
+            "http://[::1]:8080/v1",
+            "http://127.0.1.1:8080/v1",
+        ]
+        for url in local_urls:
+            client = OpenAICompatibleClient(api_key="no-key", base_url=url, default_model="default")
+            self.assertTrue(client.is_local_endpoint, url)
+
+        remote_urls = [
+            "https://openrouter.ai/api/v1",
+            "https://api.openai.com/v1",
+            "http://192.168.1.10:8080/v1",
+            "http://x/v1/chat/completions",
+            "https://localhost.example.com/v1",
+        ]
+        for url in remote_urls:
+            client = OpenAICompatibleClient(api_key="key", base_url=url, default_model="default")
+            self.assertFalse(client.is_local_endpoint, url)
+
+    @patch("requests.post")
+    async def test_generate_text_async_omits_sampling_params_for_local_endpoint(self, mock_post):
+        """로컬 서버 호출 시 temperature/top_p는 생략하고 response_format은 유지한다."""
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {
+            "choices": [{
+                "message": {
+                    "content": '[{"keyword": "惠蓉", "translated_keyword": "혜용", "target_language": "ko", "occurrence_count": 3}]'
+                }
+            }]
+        }
+        mock_post.return_value = resp
+
+        client = OpenAICompatibleClient(
+            api_key="no-key",
+            base_url="http://127.0.0.1:8080/v1",
+            default_model="default",
+        )
+        await client.generate_text_async(
+            prompt="추출해줘",
+            temperature=0.7,
+            top_p=0.31,
+            generation_config_dict={
+                "temperature": 0.7,
+                "top_p": 0.31,
+                "response_mime_type": "application/json",
+                "response_schema": list[ApiGlossaryTerm],
+            },
+        )
+
+        call_json = mock_post.call_args.kwargs["json"]
+        self.assertNotIn("temperature", call_json)
+        self.assertNotIn("top_p", call_json)
+        self.assertIn("response_format", call_json)
+
+    @patch("requests.post")
+    async def test_generate_text_async_keeps_temperature_for_remote_endpoint(self, mock_post):
+        """원격 엔드포인트 호출 시 기존처럼 temperature를 전달하고 top_p는 전달하지 않는다."""
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"choices": [{"message": {"content": "번역문"}}]}
+        mock_post.return_value = resp
+
+        client = OpenAICompatibleClient(
+            api_key="key",
+            base_url="https://api.openai.com/v1",
+            default_model="gpt-4o",
+        )
+        await client.generate_text_async(
+            prompt="번역해줘",
+            generation_config_dict={"temperature": 0.7, "top_p": 0.31},
+        )
+
+        call_json = mock_post.call_args.kwargs["json"]
+        self.assertEqual(call_json.get("temperature"), 0.7)
+        self.assertNotIn("top_p", call_json)
+
 
 if __name__ == "__main__":
     unittest.main()

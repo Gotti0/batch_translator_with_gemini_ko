@@ -6,6 +6,8 @@ import copy
 import logging
 import time
 import random
+import ipaddress
+from urllib.parse import urlparse
 from typing import Dict, Any, Iterable, Optional, Union, List
 import threading # RPM Lock을 위해 추가
 
@@ -93,7 +95,28 @@ class OpenAICompatibleClient(BaseLLMClient):
         self.last_request_timestamp = 0.0
         self._rpm_lock = threading.Lock() if hasattr(threading, 'Lock') else None # RPM lock for thread safety
 
-        logger.info(f"OpenAICompatibleClient initialized. Base URL: {self.base_url}, Default Model: {self.default_model}, RPM: {self.requests_per_minute}")
+        local_note = " (local endpoint: 서버 샘플링 기본값 사용)" if self.is_local_endpoint else ""
+        logger.info(
+            f"OpenAICompatibleClient initialized. Base URL: {self.base_url}, "
+            f"Default Model: {self.default_model}, RPM: {self.requests_per_minute}{local_note}"
+        )
+
+    @staticmethod
+    def _is_local_endpoint(url: str) -> bool:
+        """루프백 주소(localhost, 127.0.0.0/8, ::1)를 가리키는 로컬 서버인지 판정한다."""
+        host = (urlparse(url).hostname or "").rstrip(".").lower()
+        if not host:
+            return False
+        if host == "localhost" or host.endswith(".localhost"):
+            return True
+        try:
+            return ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
+
+    @property
+    def is_local_endpoint(self) -> bool:
+        return self._is_local_endpoint(self.base_url)
 
     def _apply_rpm_delay(self):
         """Applies delay to conform to RPM limits."""
@@ -559,8 +582,10 @@ class OpenAICompatibleClient(BaseLLMClient):
         wants_json = response_schema is not None or gen_config_dict.get("response_mime_type") == "application/json"
 
         gen_config: Dict[str, Any] = {}
-        if temperature is not None:
-            gen_config["temperature"] = temperature
+        # 로컬 서버(llama.cpp 등)는 실행 시 지정한 샘플링 조합을 그대로 쓰도록 앱 공용 샘플링 값을 보내지 않는다
+        if not self.is_local_endpoint:
+            if temperature is not None:
+                gen_config["temperature"] = temperature
         # OpenAI API Structured Outputs:
         # 1. gen_config_dict에 명시적으로 response_format이 지정된 경우 최우선 존중
         # 2. response_schema가 제공되면 OpenAI 규격의 {"type": "json_schema", "json_schema": ...}로 자동 변환

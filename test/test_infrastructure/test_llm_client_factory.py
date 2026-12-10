@@ -126,6 +126,19 @@ class TestLLMClientFactory(unittest.TestCase):
         self.assertEqual(client.provider_name, "openai_compatible")
         self.assertFalse(client.supports_pagefold)
 
+    def test_create_openai_compatible_client_empty_api_key_defaults_to_no_key(self):
+        """API 키가 빈 문자열이면 인증 없는 로컬 서버용 기본 키('no-key')를 사용한다."""
+        cfg = {
+            "llm_provider": "openai_compatible",
+            "openai_compatible_base_url": "http://127.0.0.1:8080/v1",
+            "openai_compatible_api_key": "",
+            "openai_compatible_model": "default",
+        }
+        client = LLMClientFactory.create_client(cfg)
+        self.assertIsInstance(client, OpenAICompatibleClient)
+        self.assertEqual(client.api_key, "no-key")
+        self.assertTrue(client.is_local_endpoint)
+
     def test_create_antigravity_cli_client(self):
         from infrastructure.antigravity_cli_client import AntigravityCliClient
         cfg = {"llm_provider": "antigravity_cli", "antigravity_cli_model": "gemini-3.8-flash-high"}

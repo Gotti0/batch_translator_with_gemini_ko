@@ -135,7 +135,8 @@ class LLMClientFactory:
 
         elif provider == "openai_compatible":
             base_url = config.get("openai_compatible_base_url", "")
-            api_key = config.get("openai_compatible_api_key", "no-key")
+            # 인증 없는 로컬 서버에서 UI가 빈 문자열을 저장하므로 falsy 값도 기본 키로 대체한다
+            api_key = (config.get("openai_compatible_api_key") or "").strip() or "no-key"
             model_name = config.get("openai_compatible_model") or config.get("model_name")
             rpm = requests_per_minute if requests_per_minute is not None else config.get("requests_per_minute")
             timeout = int(config.get("api_timeout", 60))
